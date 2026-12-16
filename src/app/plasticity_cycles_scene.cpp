@@ -5,8 +5,10 @@
 #include "scene/background.h"
 #include "scene/camera.h"
 #include "scene/film.h"
+#include "scene/integrator.h"
 #include "scene/mesh.h"
 #include "scene/object.h"
+#include "scene/pass.h"
 #include "scene/shader_nodes.h"
 #include "session/buffers.h"
 #include "session/output_driver.h"
@@ -227,6 +229,28 @@ const char *plasticity_cycles_set_environment(void *scene, const char *path, con
   }
   catch (...) {
     return plasticity_cycles_error("Cycles environment update failed");
+  }
+}
+
+const char *plasticity_cycles_set_denoising(void *scene, const int32_t enabled)
+{
+  try {
+    auto &native_scene = *static_cast<PlasticityCycles *>(scene)->session.scene;
+    const ccl::thread_scoped_lock lock(native_scene.mutex);
+    native_scene.integrator->set_use_denoise(enabled != 0);
+    native_scene.integrator->set_denoise_use_gpu(false);
+    for (ccl::Pass *pass : native_scene.passes) {
+      if (pass->get_name() == ccl::ustring("combined")) {
+        pass->set_mode(enabled ? ccl::PassMode::DENOISED : ccl::PassMode::NOISY);
+      }
+    }
+    return nullptr;
+  }
+  catch (const std::exception &error) {
+    return plasticity_cycles_error(error.what());
+  }
+  catch (...) {
+    return plasticity_cycles_error("Cycles denoiser update failed");
   }
 }
 

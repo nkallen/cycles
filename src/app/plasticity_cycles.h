@@ -66,6 +66,8 @@ PLASTICITY_CYCLES_API const char *plasticity_cycles_set_environment(void *scene,
                                                                  const char *path,
                                                                  double strength);
 
+PLASTICITY_CYCLES_API const char *plasticity_cycles_set_denoising(void *scene, int32_t enabled);
+
 /* Column-major Three.js camera-to-world and WebGL projection matrices. */
 PLASTICITY_CYCLES_API const char *plasticity_cycles_set_camera_matrices(void *scene,
                                                                       const double *view,
