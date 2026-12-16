@@ -4,6 +4,7 @@
 
 #include "scene/background.h"
 #include "scene/camera.h"
+#include "scene/film.h"
 #include "scene/mesh.h"
 #include "scene/object.h"
 #include "scene/shader_nodes.h"
@@ -154,6 +155,46 @@ const char *plasticity_cycles_add_meshes(void *scene,
   }
   catch (...) {
     return plasticity_cycles_error("Cycles mesh creation failed");
+  }
+}
+
+const char *plasticity_cycles_add_shadow_catcher(
+    void *scene, const double x, const double y, const double z, const double half_size)
+{
+  try {
+    auto &native_scene = *static_cast<PlasticityCycles *>(scene)->session.scene;
+    const ccl::thread_scoped_lock lock(native_scene.mutex);
+    auto *mesh = native_scene.create_node<ccl::Mesh>();
+    mesh->resize_mesh(4, 2);
+    const float r = static_cast<float>(half_size);
+    auto *positions = mesh->get_position_for_write();
+    positions[0] = ccl::make_float3(-r, -r, 0.0f);
+    positions[1] = ccl::make_float3(r, -r, 0.0f);
+    positions[2] = ccl::make_float3(r, r, 0.0f);
+    positions[3] = ccl::make_float3(-r, r, 0.0f);
+    const int triangles[] = {0, 1, 2, 0, 2, 3};
+    std::ranges::copy(triangles, mesh->get_triangles().data());
+    std::ranges::fill(mesh->get_smooth(), false);
+    std::ranges::fill(mesh->get_shader(), 0);
+    ccl::array<ccl::Node *> shaders;
+    shaders.push_back_slow(native_scene.default_surface);
+    mesh->set_used_shaders(shaders);
+    mesh->tag_update(&native_scene, true);
+
+    auto *object = native_scene.create_node<ccl::Object>();
+    object->set_geometry(mesh);
+    object->set_tfm(ccl::transform_translate(
+        static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)));
+    object->set_is_shadow_catcher(true);
+    object->tag_update(&native_scene);
+    native_scene.film->set_use_approximate_shadow_catcher(true);
+    return nullptr;
+  }
+  catch (const std::exception &error) {
+    return plasticity_cycles_error(error.what());
+  }
+  catch (...) {
+    return plasticity_cycles_error("Cycles shadow catcher creation failed");
   }
 }
 

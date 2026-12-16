@@ -55,6 +55,13 @@ PLASTICITY_CYCLES_API const char *plasticity_cycles_add_meshes(void *scene,
                                                             const int32_t *indexOffsets,
                                                             const int32_t *materialIds);
 
+/* Horizontal shadow catcher centered at (x, y, z). */
+PLASTICITY_CYCLES_API const char *plasticity_cycles_add_shadow_catcher(void *scene,
+                                                                     double x,
+                                                                     double y,
+                                                                     double z,
+                                                                     double half_size);
+
 PLASTICITY_CYCLES_API const char *plasticity_cycles_set_environment(void *scene,
                                                                  const char *path,
                                                                  double strength);
