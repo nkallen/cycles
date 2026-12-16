@@ -55,9 +55,10 @@ typedef struct PlasticityCyclesMaterials {
   const double *sheen_colors;
   const double *thin_film_thicknesses;
   const double *thin_film_iors;
+  const double *bevel_radii;
 } PlasticityCyclesMaterials;
 
-PLASTICITY_CYCLES_API const char *plasticity_cycles_add_physical_materials(
+PLASTICITY_CYCLES_API const char *plasticity_cycles_add_principled_materials(
     void *scene, size_t count, const PlasticityCyclesMaterials *materials, int32_t *materialIds);
 
 /* Base colors are RGB triples. Material IDs are local to the scene. */

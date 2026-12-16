@@ -54,13 +54,13 @@ const char *plasticity_cycles_add_materials(void *scene,
   materials.base_colors = base_colors;
   materials.metallics = metallics;
   materials.roughnesses = roughnesses;
-  return plasticity_cycles_add_physical_materials(scene, count, &materials, material_ids);
+  return plasticity_cycles_add_principled_materials(scene, count, &materials, material_ids);
 }
 
-const char *plasticity_cycles_add_physical_materials(void *scene,
-                                                    const size_t count,
-                                                    const PlasticityCyclesMaterials *materials,
-                                                    int32_t *material_ids)
+const char *plasticity_cycles_add_principled_materials(void *scene,
+                                                      const size_t count,
+                                                      const PlasticityCyclesMaterials *materials,
+                                                      int32_t *material_ids)
 {
   try {
     auto &renderer = *static_cast<PlasticityCycles *>(scene);
@@ -122,6 +122,12 @@ const char *plasticity_cycles_add_physical_materials(void *scene,
       }
       if (m.thin_film_iors) {
         material->set_thin_film_ior(static_cast<float>(m.thin_film_iors[i]));
+      }
+      if (m.bevel_radii && m.bevel_radii[i] > 0.0) {
+        auto *bevel = graph->create_node<ccl::BevelNode>();
+        bevel->set_radius(static_cast<float>(m.bevel_radii[i]));
+        graph->connect(bevel->output("Normal"), material->input("Normal"));
+        graph->connect(bevel->output("Normal"), material->input("Coat Normal"));
       }
       graph->connect(material->output("BSDF"), graph->output()->input("Surface"));
 
