@@ -91,6 +91,7 @@ class DeviceInfo {
   bool has_profiling = false;           /* Supports runtime collection of profiling info. */
   bool has_peer_memory = false;         /* GPU has P2P access to memory of another GPU. */
   bool has_gpu_queue = false;           /* Device supports GPU queue. */
+  bool use_oidn_gpu = false;            /* Let OIDN offload CPU render passes to a GPU. */
   bool use_hardware_raytracing = false; /* Use hardware instructions to accelerate ray tracing. */
   bool use_metalrt_by_default = false;  /* Use MetalRT by default. */
   /* Indicate that device execution has been optimized by Blender or vendor developers.

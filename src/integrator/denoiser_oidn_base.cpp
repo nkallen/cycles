@@ -23,7 +23,7 @@ OIDNFilter OIDNDenoiserBase::new_filter()
   if (filter == nullptr) {
     const char *error_message = nullptr;
     const OIDNError err = oidnGetDeviceError(oidn_device_, &error_message);
-    if (OIDN_ERROR_NONE != err) {
+    if (OIDN_ERROR_NONE != err && !use_gpu_offload_) {
       LOG_ERROR << "OIDN error: " << error_message;
       denoiser_->set_error(error_message);
     }
@@ -125,6 +125,7 @@ void OIDNDenoiserBase::release_all_resources()
   is_configured_ = false;
   use_pass_albedo_ = false;
   use_pass_normal_ = false;
+  use_gpu_offload_ = false;
 }
 
 bool OIDNDenoiserBase::denoise_configure_if_needed(int width, int height)

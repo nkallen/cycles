@@ -36,6 +36,7 @@ const char *plasticity_cycles_create(void **scene)
 
     ccl::SessionParams params;
     params.device = devices.front();
+    params.device.use_oidn_gpu = true;
     params.denoise_device = params.device;
     params.headless = true;
     params.background = true;

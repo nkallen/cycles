@@ -33,6 +33,7 @@ class OIDNDenoiserBase {
   vector<uint8_t> custom_weights_;
   bool use_pass_albedo_ = false;
   bool use_pass_normal_ = false;
+  bool use_gpu_offload_ = false;
 
   /* Shared methods. */
   bool create_filters(DenoiserQuality quality, bool denoise_abledo, bool denoise_normal);

@@ -4,6 +4,7 @@
 
 #include "integrator/denoiser_oidn.h"
 
+#include <algorithm>
 #include <array>
 
 #include "device/device.h"
@@ -96,6 +97,7 @@ class OIDNPass {
 
   /* For the scaled passes, the data which holds values of scaled pixels. */
   array<float> scaled_buffer;
+  oidn::BufferRef device_buffer;
 };
 
 class OIDNDenoiseContext {
@@ -135,10 +137,14 @@ class OIDNDenoiseContext {
   }
 
   /* Make the guiding passes available by a sequential denoising of various passes. */
-  void read_guiding_passes()
+  bool read_guiding_passes()
   {
+    if (denoiser_->base_.use_gpu_offload_) {
+      return read_device_pass(oidn_albedo_pass_) && read_device_pass(oidn_normal_pass_);
+    }
     read_guiding_pass(oidn_albedo_pass_);
     read_guiding_pass(oidn_normal_pass_);
+    return true;
   }
 
   bool denoise_pass(const PassType pass_type)
@@ -161,7 +167,16 @@ class OIDNDenoiseContext {
       return false;
     }
 
-    OIDNPass oidn_color_access_pass = read_input_pass(oidn_color_pass, oidn_output_pass);
+    OIDNPass oidn_color_access_pass = oidn_color_pass;
+    if (denoiser_->base_.use_gpu_offload_) {
+      if (!read_device_pass(oidn_color_access_pass)) {
+        return false;
+      }
+      oidn_output_pass.device_buffer = oidn_color_access_pass.device_buffer;
+    }
+    else {
+      oidn_color_access_pass = read_input_pass(oidn_color_pass, oidn_output_pass);
+    }
 
     if (!denoiser_->base_.oidn_filter_) {
       denoiser_->set_error("OpenImageDenoise filter is not initialized");
@@ -175,7 +190,7 @@ class OIDNDenoiseContext {
       return false;
     }
 
-    set_input_pass(denoiser_->base_.oidn_filter_, oidn_color_access_pass);
+    set_pass(denoiser_->base_.oidn_filter_, oidn_color_access_pass);
     set_guiding_passes(denoiser_->base_.oidn_filter_, oidn_color_pass);
     set_output_pass(denoiser_->base_.oidn_filter_, oidn_output_pass);
 
@@ -191,6 +206,21 @@ class OIDNDenoiseContext {
   }
 
  protected:
+  bool read_device_pass(OIDNPass &pass)
+  {
+    if (!pass) {
+      return true;
+    }
+    const size_t size = size_t(buffer_params_.width) * buffer_params_.height * 3 * sizeof(float);
+    pass.device_buffer = oidn::BufferRef(oidnNewBuffer(denoiser_->base_.oidn_device_, size));
+    if (!pass.device_buffer) {
+      return false;
+    }
+    float *pixels = static_cast<float *>(pass.device_buffer.getData());
+    read_pass_pixels(pass, PassAccessor::Destination(pixels, 3));
+    return true;
+  }
+
   bool filter_guiding_pass_if_needed(OIDNPass &oidn_pass)
   {
     if (denoise_params_.prefilter != DENOISER_PREFILTER_ACCURATE || !oidn_pass ||
@@ -366,17 +396,23 @@ class OIDNDenoiseContext {
   }
   void set_pass(OIDNFilter oidn_filter, const char *name, OIDNPass &oidn_pass)
   {
-    if (oidn_pass.scaled_buffer.empty()) {
+    if (oidn_pass.device_buffer) {
+      oidnSetFilterImage(oidn_filter,
+                         name,
+                         oidn_pass.device_buffer.getHandle(),
+                         OIDN_FORMAT_FLOAT3,
+                         buffer_params_.width,
+                         buffer_params_.height,
+                         0,
+                         0,
+                         0);
+    }
+    else if (oidn_pass.scaled_buffer.empty()) {
       set_pass_referenced(oidn_filter, name, oidn_pass);
     }
     else {
       set_pass_from_buffer(oidn_filter, name, oidn_pass);
     }
-  }
-
-  void set_input_pass(OIDNFilter oidn_filter, OIDNPass &oidn_pass)
-  {
-    set_pass_referenced(oidn_filter, oidn_pass.name, oidn_pass);
   }
 
   void set_guiding_passes(OIDNFilter oidn_filter, OIDNPass &oidn_pass)
@@ -404,11 +440,15 @@ class OIDNDenoiseContext {
 
     if (!albedo_replaced_with_fake_) {
       const int64_t num_pixel_components = width * height * 3;
-      oidn_albedo_pass_.scaled_buffer.resize(num_pixel_components);
-
-      for (int i = 0; i < num_pixel_components; ++i) {
-        oidn_albedo_pass_.scaled_buffer[i] = 0.5f;
+      float *pixels;
+      if (oidn_albedo_pass_.device_buffer) {
+        pixels = static_cast<float *>(oidn_albedo_pass_.device_buffer.getData());
       }
+      else {
+        oidn_albedo_pass_.scaled_buffer.resize(num_pixel_components);
+        pixels = oidn_albedo_pass_.scaled_buffer.data();
+      }
+      std::fill_n(pixels, num_pixel_components, 0.5f);
 
       albedo_replaced_with_fake_ = true;
     }
@@ -442,13 +482,23 @@ class OIDNDenoiseContext {
     float *buffer_data = render_buffers_->buffer.data();
 
     const bool has_pass_sample_count = (pass_sample_count_ != PASS_UNUSED);
-    const bool need_scale = has_pass_sample_count || oidn_input_pass.use_compositing;
+    const bool need_scale = oidn_output_pass.device_buffer || has_pass_sample_count ||
+                            oidn_input_pass.use_compositing;
+    const float *filtered = nullptr;
+    if (oidn_output_pass.device_buffer) {
+      filtered = static_cast<const float *>(oidn_output_pass.device_buffer.getData());
+    }
 
     for (int y = 0; y < height; ++y) {
       float *buffer_row = buffer_data + buffer_offset + y * row_stride;
       for (int x = 0; x < width; ++x) {
         float *buffer_pixel = buffer_row + x * pass_stride;
         float *denoised_pixel = buffer_pixel + oidn_output_pass.offset;
+
+        if (filtered) {
+          std::copy_n(filtered, 3, denoised_pixel);
+          filtered += 3;
+        }
 
         if (need_scale) {
           const float pixel_scale = has_pass_sample_count ?
@@ -570,9 +620,33 @@ bool OIDNDenoiser::commit_and_execute_filter(OIDNFilter filter)
     error_message = "Unspecified OIDN error";
   }
 
+  if (base_.use_gpu_offload_) {
+    LOG_WARNING << "OIDN GPU error: " << error_message;
+    return false;
+  }
   LOG_ERROR << "OIDN error: " << error_message;
   set_error(error_message);
   return false;
+}
+
+static OIDNDevice create_oidn_gpu_device()
+{
+  const int count = oidnGetNumPhysicalDevices();
+  for (int i = 0; i < count; ++i) {
+    if (oidnGetPhysicalDeviceInt(i, "type") == OIDN_DEVICE_TYPE_CPU) {
+      continue;
+    }
+    OIDNDevice device = oidnNewDeviceByID(i);
+    if (!device) {
+      continue;
+    }
+    oidnCommitDevice(device);
+    if (oidnGetDeviceError(device, nullptr) == OIDN_ERROR_NONE) {
+      return device;
+    }
+    oidnReleaseDevice(device);
+  }
+  return nullptr;
 }
 
 bool OIDNDenoiser::denoise_create_if_needed(const OIDNDenoiseContext &context)
@@ -586,7 +660,6 @@ bool OIDNDenoiser::denoise_create_if_needed(const OIDNDenoiseContext &context)
     }
     oidnSetDeviceBool(base_.oidn_device_, "setAffinity", false);
     oidnCommitDevice(base_.oidn_device_);
-    base_.load_custom_weights();
   }
 
   const bool use_pass_albedo = (context.denoise_params_.passes & DENOISER_PASS_ALBEDO) != 0;
@@ -599,6 +672,10 @@ bool OIDNDenoiser::denoise_create_if_needed(const OIDNDenoiseContext &context)
 
   if (!recreate_filter) {
     return true;
+  }
+
+  if (!base_.oidn_filter_) {
+    base_.load_custom_weights();
   }
 
   if (base_.albedo_filter_) {
@@ -689,11 +766,20 @@ bool OIDNDenoiser::denoise_buffer(const BufferParams &buffer_params,
   unique_ptr<DeviceQueue> queue = create_device_queue(render_buffers);
   copy_render_buffers_from_device(queue, render_buffers);
 
-  OIDNDenoiseContext context(
-      this, params_, buffer_params, render_buffers, num_samples, allow_inplace_modification);
+  if (!base_.oidn_device_ && denoiser_device_->info.use_oidn_gpu) {
+    base_.oidn_device_ = create_oidn_gpu_device();
+    base_.use_gpu_offload_ = base_.oidn_device_ != nullptr;
+  }
 
-  if (context.need_denoising()) {
-    context.read_guiding_passes();
+  const auto denoise_passes = [&]() {
+    OIDNDenoiseContext context(
+        this, params_, buffer_params, render_buffers, num_samples, allow_inplace_modification);
+    if (!context.need_denoising()) {
+      return true;
+    }
+    if (!context.read_guiding_passes()) {
+      return false;
+    }
 
     if (!denoise_create_if_needed(context)) {
       return false;
@@ -723,10 +809,19 @@ bool OIDNDenoiser::denoise_buffer(const BufferParams &buffer_params,
       }
     }
 
-    /* TODO: It may be possible to avoid this copy, but we have to ensure that when other code
-     * copies data from the device it doesn't overwrite the denoiser buffers. */
-    copy_render_buffers_to_device(queue, render_buffers);
+    return true;
+  };
+
+  if (!denoise_passes()) {
+    if (!base_.use_gpu_offload_ || is_cancelled()) {
+      return false;
+    }
+    base_.release_all_resources();
+    if (!denoise_passes()) {
+      return false;
+    }
   }
+  copy_render_buffers_to_device(queue, render_buffers);
 #else
   (void)buffer_params;
   (void)render_buffers;

@@ -308,7 +308,6 @@ const char *plasticity_cycles_set_denoising(void *scene, const int32_t enabled)
     auto &native_scene = *static_cast<PlasticityCycles *>(scene)->session.scene;
     const ccl::thread_scoped_lock lock(native_scene.mutex);
     native_scene.integrator->set_use_denoise(enabled != 0);
-    native_scene.integrator->set_denoise_use_gpu(false);
     for (ccl::Pass *pass : native_scene.passes) {
       if (pass->get_name() == ccl::ustring("combined")) {
         pass->set_mode(enabled ? ccl::PassMode::DENOISED : ccl::PassMode::NOISY);

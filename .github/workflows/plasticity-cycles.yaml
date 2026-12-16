@@ -82,12 +82,6 @@ jobs:
         run: cmake --build build --config Release --parallel ${{ matrix.parallel }}
       - name: Install
         run: cmake --install build --config Release
-      - name: Keep only CPU denoising dependencies
-        shell: bash
-        working-directory: install
-        run: |
-          rm -f OpenImageDenoise_device_{cuda,hip,sycl}.dll sycl*.dll ur_*.dll
-          rm -f lib/libOpenImageDenoise_device_{cuda,hip,metal,sycl}.* lib/libsycl.so* lib/libur_*.so*
       - name: Verify shared library and render
         run: python tools/test_plasticity_cycles.py "install/${{ matrix.library }}"
       - name: Package shared library and dependencies
