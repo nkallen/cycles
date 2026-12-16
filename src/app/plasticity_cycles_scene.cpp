@@ -50,20 +50,79 @@ const char *plasticity_cycles_add_materials(void *scene,
                                             const double *roughnesses,
                                             int32_t *material_ids)
 {
+  PlasticityCyclesMaterials materials{};
+  materials.base_colors = base_colors;
+  materials.metallics = metallics;
+  materials.roughnesses = roughnesses;
+  return plasticity_cycles_add_physical_materials(scene, count, &materials, material_ids);
+}
+
+const char *plasticity_cycles_add_physical_materials(void *scene,
+                                                    const size_t count,
+                                                    const PlasticityCyclesMaterials *materials,
+                                                    int32_t *material_ids)
+{
   try {
     auto &renderer = *static_cast<PlasticityCycles *>(scene);
     auto &native_scene = *renderer.session.scene;
     const ccl::thread_scoped_lock lock(native_scene.mutex);
     renderer.materials.reserve(renderer.materials.size() + count);
 
+    const auto &m = *materials;
     for (size_t i = 0; i < count; ++i) {
+      const auto color = [i](const double *colors) {
+        return ccl::make_float3(static_cast<float>(colors[3 * i]),
+                                static_cast<float>(colors[3 * i + 1]),
+                                static_cast<float>(colors[3 * i + 2]));
+      };
       auto graph = ccl::make_unique<ccl::ShaderGraph>();
       auto *material = graph->create_node<ccl::PrincipledBsdfNode>();
-      const double *color = base_colors + i * 3;
-      material->set_base_color(ccl::make_float3(
-          static_cast<float>(color[0]), static_cast<float>(color[1]), static_cast<float>(color[2])));
-      material->set_metallic(static_cast<float>(metallics[i]));
-      material->set_roughness(static_cast<float>(roughnesses[i]));
+      material->set_base_color(color(m.base_colors));
+      material->set_metallic(static_cast<float>(m.metallics[i]));
+      material->set_roughness(static_cast<float>(m.roughnesses[i]));
+      if (m.iors) {
+        material->set_ior(static_cast<float>(m.iors[i]));
+      }
+      if (m.transmissions) {
+        material->set_transmission_weight(static_cast<float>(m.transmissions[i]));
+      }
+      if (m.clearcoats) {
+        material->set_coat_weight(static_cast<float>(m.clearcoats[i]));
+      }
+      if (m.clearcoat_roughnesses) {
+        material->set_coat_roughness(static_cast<float>(m.clearcoat_roughnesses[i]));
+      }
+      if (m.anisotropies) {
+        material->set_anisotropic(static_cast<float>(m.anisotropies[i]));
+      }
+      if (m.anisotropy_rotations) {
+        const double turns = m.anisotropy_rotations[i] / (2 * std::numbers::pi);
+        material->set_anisotropic_rotation(static_cast<float>(turns));
+      }
+      if (m.opacities) {
+        material->set_alpha(static_cast<float>(m.opacities[i]));
+      }
+      if (m.specular_intensities) {
+        material->set_specular_ior_level(static_cast<float>(0.5 * m.specular_intensities[i]));
+      }
+      if (m.specular_colors) {
+        material->set_specular_tint(color(m.specular_colors));
+      }
+      if (m.sheens) {
+        material->set_sheen_weight(static_cast<float>(m.sheens[i]));
+      }
+      if (m.sheen_roughnesses) {
+        material->set_sheen_roughness(static_cast<float>(m.sheen_roughnesses[i]));
+      }
+      if (m.sheen_colors) {
+        material->set_sheen_tint(color(m.sheen_colors));
+      }
+      if (m.thin_film_thicknesses) {
+        material->set_thin_film_thickness(static_cast<float>(m.thin_film_thicknesses[i]));
+      }
+      if (m.thin_film_iors) {
+        material->set_thin_film_ior(static_cast<float>(m.thin_film_iors[i]));
+      }
       graph->connect(material->output("BSDF"), graph->output()->input("Surface"));
 
       auto *shader = native_scene.create_node<ccl::Shader>();
@@ -202,6 +261,15 @@ const char *plasticity_cycles_add_shadow_catcher(
 
 const char *plasticity_cycles_set_environment(void *scene, const char *path, const double strength)
 {
+  return plasticity_cycles_set_hdri(scene, path, strength, 0.0, false);
+}
+
+const char *plasticity_cycles_set_hdri(void *scene,
+                                       const char *path,
+                                       const double strength,
+                                       const double rotation,
+                                       const int32_t transparent)
+{
   try {
     if (!std::filesystem::is_regular_file(std::filesystem::u8path(path))) {
       return plasticity_cycles_error("Cycles environment path is not a file");
@@ -213,6 +281,7 @@ const char *plasticity_cycles_set_environment(void *scene, const char *path, con
     auto *image = graph->create_node<ccl::EnvironmentTextureNode>();
     image->set_filename(ccl::ustring(path));
     image->set_colorspace(ccl::u_colorspace_auto);
+    image->set_tex_mapping_rotation(ccl::make_float3(0.0f, 0.0f, static_cast<float>(rotation)));
     auto *background = graph->create_node<ccl::BackgroundNode>();
     background->set_strength(static_cast<float>(strength));
     graph->connect(image->output("Color"), background->input("Color"));
@@ -221,6 +290,7 @@ const char *plasticity_cycles_set_environment(void *scene, const char *path, con
     auto *shader = native_scene.default_background;
     shader->set_graph(std::move(graph));
     shader->tag_update(&native_scene);
+    native_scene.background->set_transparent(transparent != 0);
     native_scene.background->tag_update(&native_scene);
     return nullptr;
   }

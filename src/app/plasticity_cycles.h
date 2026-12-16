@@ -36,6 +36,30 @@ PLASTICITY_CYCLES_API const char *plasticity_cycles_add_lights(void *scene,
                                                             const double *sizes,
                                                             const double *powers);
 
+/* Color arrays contain linear RGB triples. Optional arrays may be NULL. */
+typedef struct PlasticityCyclesMaterials {
+  const double *base_colors;
+  const double *metallics;
+  const double *roughnesses;
+  const double *iors;
+  const double *transmissions;
+  const double *clearcoats;
+  const double *clearcoat_roughnesses;
+  const double *anisotropies;
+  const double *anisotropy_rotations;
+  const double *opacities;
+  const double *specular_intensities;
+  const double *specular_colors;
+  const double *sheens;
+  const double *sheen_roughnesses;
+  const double *sheen_colors;
+  const double *thin_film_thicknesses;
+  const double *thin_film_iors;
+} PlasticityCyclesMaterials;
+
+PLASTICITY_CYCLES_API const char *plasticity_cycles_add_physical_materials(
+    void *scene, size_t count, const PlasticityCyclesMaterials *materials, int32_t *materialIds);
+
 /* Base colors are RGB triples. Material IDs are local to the scene. */
 PLASTICITY_CYCLES_API const char *plasticity_cycles_add_materials(void *scene,
                                                                size_t count,
@@ -65,6 +89,9 @@ PLASTICITY_CYCLES_API const char *plasticity_cycles_add_shadow_catcher(void *sce
 PLASTICITY_CYCLES_API const char *plasticity_cycles_set_environment(void *scene,
                                                                  const char *path,
                                                                  double strength);
+
+PLASTICITY_CYCLES_API const char *plasticity_cycles_set_hdri(
+    void *scene, const char *path, double strength, double rotation, int32_t transparent);
 
 PLASTICITY_CYCLES_API const char *plasticity_cycles_set_denoising(void *scene, int32_t enabled);
 
